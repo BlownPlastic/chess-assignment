@@ -1,4 +1,3 @@
-//edit here directly
 #include <iostream>
 #include <iomanip>
 #include <cmath>    // For abs()
@@ -44,6 +43,13 @@ void drawMenu(void);                // Draws the bottom bar, the Menu button, an
 void endGame(string resultMessage); // Ends the game and stores the message to display
 // ----------------------------------------------------------------
 
+// ---------- NEW: functions for pawn promotion ----------
+void promotePawn(int row, int col, int pieceType); // Promotes the pawn at (row, col) to the chosen piece type
+bool handlePromotionInput(void);                   // Handles clicks on the 4 promotion option buttons. Returns true if it handled the click.
+void drawPromotionMenu(void);                      // Draws the popup with the 4 promotion options
+void finishTurn(void);                             // Switches currentTurn and checks for checkmate (shared by normal moves and promotions)
+// ----------------------------------------------------------------
+
 // Global variables
 int selectedRow = -1;
 int selectedCol = -1;
@@ -62,6 +68,18 @@ Rectangle menuButton = {650, 810, 130, 40}; // the "Menu" button in the bottom b
 Rectangle resignWhiteBtn = {250, 320, 300, 60};
 Rectangle resignBlackBtn = {250, 400, 300, 60};
 Rectangle drawBtn = {250, 480, 300, 60};
+// ----------------------------------------------------------------
+
+// ---------- NEW: variables for pawn promotion ----------
+bool showPromotionMenu = false; // true = the piece selection popup is visible
+int promotionRow = -1;          // row of the pawn waiting to be promoted
+int promotionCol = -1;          // column of the pawn waiting to be promoted
+int promotionColor = 0;         // color of the pawn waiting to be promoted (1 = White, 2 = Black)
+
+Rectangle promoteQueenBtn = {250, 260, 300, 60};
+Rectangle promoteRookBtn = {250, 340, 300, 60};
+Rectangle promoteBishopBtn = {250, 420, 300, 60};
+Rectangle promoteKnightBtn = {250, 500, 300, 60};
 // ----------------------------------------------------------------
 
 // Main function
@@ -168,6 +186,9 @@ void handleInput(void)
     // Check if left mouse button has been pressed, if yes then get the row and column of clicked grid
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
     {
+        if (handlePromotionInput())
+            return; // NEW: if a promotion popup is open, this click chooses the piece (or is ignored) and stops here
+
         if (handleMenuInput())
             return; // NEW: if the click was on the Menu button or one of the 3 options, stop here
 
@@ -220,29 +241,21 @@ void handleInput(void)
                     currentMove.pieceCaptured = board[clickedRow][clickedCol];
                     moveHistory.push_back(currentMove); // push_back() is a function that append elements to the back of the vector
 
-                    // Pawn promotion (for simplicity pawn always promote to queen)
+                    // ---------- NEW: pawn promotion ----------
+                    // If a pawn just reached the last rank, pause here and let the
+                    // player pick what to promote it to instead of ending the turn.
                     if (board[clickedRow][clickedCol].type == 1 && (clickedRow == 0 || clickedRow == 7))
                     {
-                        board[clickedRow][clickedCol].type = 5;
+                        showPromotionMenu = true;
+                        promotionRow = clickedRow;
+                        promotionCol = clickedCol;
+                        promotionColor = board[clickedRow][clickedCol].color;
                     }
-
-                    // Update current turn
-                    if (currentTurn == 1)
-                        currentTurn = 2;
                     else
-                        currentTurn = 1;
-
-                    // Announce checkmate
-                    if (isCheckmate(currentTurn))
                     {
-                        if (currentTurn == 1) // Because currentTurn already changed in last step
-                            currentTurn = 2;
-                        else
-                            currentTurn = 1;
-
-                        cout << "Checkmate! Player " << currentTurn << " wins!" << endl;
-                        endGame("Checkmate! Player " + to_string(currentTurn) + " wins!"); // NEW: locks the game and shows the result in the bottom bar
+                        finishTurn(); // No promotion needed, so switch turns / check checkmate right away
                     }
+                    // ----------------------------------------------------------------
                 }
             }
 
@@ -313,6 +326,8 @@ void drawBoard(void)
     }
 
     drawMenu(); // NEW: draws the bottom bar, Menu button, and the 3-option popup if open
+
+    drawPromotionMenu(); // NEW: draws the pawn promotion popup if a promotion is pending
 }
 
 // Determine if the move is valid
@@ -609,5 +624,100 @@ void drawMenu(void)
         DrawRectangleLinesEx(drawBtn, 2, BLACK);
         DrawText("Draw", drawBtn.x + 130, drawBtn.y + 18, 20, BLACK);
     }
+}
+// ----------------------------------------------------------------
+
+// ---------- NEW: functions for pawn promotion ----------
+
+// Switches currentTurn and checks for checkmate. This used to be inline in handleInput(),
+// but is now its own function so both a normal move AND a finished promotion can call it.
+void finishTurn(void)
+{
+    // Update current turn
+    if (currentTurn == 1)
+        currentTurn = 2;
+    else
+        currentTurn = 1;
+
+    // Announce checkmate
+    if (isCheckmate(currentTurn))
+    {
+        if (currentTurn == 1) // Because currentTurn already changed in last step
+            currentTurn = 2;
+        else
+            currentTurn = 1;
+
+        cout << "Checkmate! Player " << currentTurn << " wins!" << endl;
+        endGame("Checkmate! Player " + to_string(currentTurn) + " wins!");
+    }
+}
+
+// Promotes the pawn at (row, col) to the chosen piece type (2 = Knight, 3 = Bishop, 4 = Rook, 5 = Queen)
+void promotePawn(int row, int col, int pieceType)
+{
+    board[row][col].type = pieceType;
+
+    // Close the promotion popup
+    showPromotionMenu = false;
+    promotionRow = -1;
+    promotionCol = -1;
+    promotionColor = 0;
+
+    finishTurn(); // Now that the pawn has been promoted, switch turns and check for checkmate
+}
+
+// Checks clicks against the 4 promotion option buttons.
+// Returns true if it handled the click (so the caller should not also try to select/move a piece).
+bool handlePromotionInput(void)
+{
+    if (!showPromotionMenu)
+        return false;
+
+    Vector2 mousePos = GetMousePosition();
+
+    if (CheckCollisionPointRec(mousePos, promoteQueenBtn))
+        promotePawn(promotionRow, promotionCol, 5); // 5 = Queen
+    else if (CheckCollisionPointRec(mousePos, promoteRookBtn))
+        promotePawn(promotionRow, promotionCol, 4); // 4 = Rook
+    else if (CheckCollisionPointRec(mousePos, promoteBishopBtn))
+        promotePawn(promotionRow, promotionCol, 3); // 3 = Bishop
+    else if (CheckCollisionPointRec(mousePos, promoteKnightBtn))
+        promotePawn(promotionRow, promotionCol, 2); // 2 = Knight
+
+    // Whether or not a button was hit, consume the click so the player can't
+    // sneak in a board move while the promotion popup is open.
+    return true;
+}
+
+// Draws the popup with the 4 promotion options (Queen, Rook, Bishop, Knight)
+void drawPromotionMenu(void)
+{
+    if (!showPromotionMenu)
+        return;
+
+    DrawRectangle(0, 0, BOARD_SIZE, BOARD_SIZE, Fade(BLACK, 0.6f)); // dim the board
+
+    DrawRectangle(200, 200, 400, 400, RAYWHITE);
+    DrawRectangleLines(200, 200, 400, 400, BLACK);
+
+    string title = (promotionColor == 1 ? "White" : "Black");
+    title += " pawn promotes to:";
+    DrawText(title.c_str(), 230, 220, 20, BLACK);
+
+    DrawRectangleRec(promoteQueenBtn, LIGHTGRAY);
+    DrawRectangleLinesEx(promoteQueenBtn, 2, BLACK);
+    DrawText("Queen", promoteQueenBtn.x + 110, promoteQueenBtn.y + 18, 20, BLACK);
+
+    DrawRectangleRec(promoteRookBtn, LIGHTGRAY);
+    DrawRectangleLinesEx(promoteRookBtn, 2, BLACK);
+    DrawText("Rook", promoteRookBtn.x + 115, promoteRookBtn.y + 18, 20, BLACK);
+
+    DrawRectangleRec(promoteBishopBtn, LIGHTGRAY);
+    DrawRectangleLinesEx(promoteBishopBtn, 2, BLACK);
+    DrawText("Bishop", promoteBishopBtn.x + 108, promoteBishopBtn.y + 18, 20, BLACK);
+
+    DrawRectangleRec(promoteKnightBtn, LIGHTGRAY);
+    DrawRectangleLinesEx(promoteKnightBtn, 2, BLACK);
+    DrawText("Knight", promoteKnightBtn.x + 108, promoteKnightBtn.y + 18, 20, BLACK);
 }
 // ----------------------------------------------------------------
